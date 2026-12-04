@@ -5,6 +5,58 @@ import yaml from 'js-yaml';
 import cliProgress from 'cli-progress';
 import { loadConfig } from './config.js';
 
+const OUTPUT_NAME_SEPARATOR = ' - ';
+const FRONTMATTER_OPEN = /^---[ \t]*\r?\n/;
+const FRONTMATTER_CLOSE = /\r?\n---[ \t]*\r?\n/;
+const FRONTMATTER_CLOSE_AT_EOF = /\r?\n---[ \t]*(?:\r?\n|$)/;
+
+/**
+ * Output file name (without extension) for a configured folder: every path segment,
+ * joined with " - ", so "PARA/2 Areas" -> "PARA - 2 Areas" and "A/Notes" != "B/Notes".
+ * The vault root ("" or ".") is named after the vault directory.
+ */
+export function outputNameFor(folder, vaultPath) {
+  const segments = String(folder)
+    .split(/[\\/]+/)
+    .filter((s) => s && s !== '.');
+  return segments.length ? segments.join(OUTPUT_NAME_SEPARATOR) : path.basename(vaultPath);
+}
+
+/**
+ * Split leading YAML frontmatter from note text. Accepts LF and CRLF line endings.
+ * Returns null when more input is needed to decide (streaming), otherwise
+ * { frontmatter: string|null, head: verbatim frontmatter block incl. delimiters, body }.
+ */
+export function splitFrontmatter(text, final) {
+  const open = FRONTMATTER_OPEN.exec(text);
+  if (!open) {
+    const couldStillOpen = !final && /^-{0,3}[ \t]*\r?$/.test(text);
+    return couldStillOpen ? null : { frontmatter: null, head: '', body: text };
+  }
+  // Search from the opener's own newline so an empty block ("---\n---\n") is found.
+  const from = open[0].length - 1;
+  const close = (final ? FRONTMATTER_CLOSE_AT_EOF : FRONTMATTER_CLOSE).exec(text.slice(from));
+  if (!close) return final ? { frontmatter: null, head: '', body: text } : null;
+  const closeStart = from + close.index;
+  const closeEnd = closeStart + close[0].length;
+  return {
+    frontmatter: closeStart > open[0].length ? text.slice(open[0].length, closeStart) : '',
+    head: text.slice(0, closeEnd),
+    body: text.slice(closeEnd),
+  };
+}
+
+function validateFrontmatter(text) {
+  const data = yaml.load(text);
+  if (data === undefined || data === null) return; // empty block
+  if (typeof data !== 'object') {
+    throw new Error('Frontmatter must be a valid YAML object');
+  }
+  if (data.date && isNaN(Date.parse(data.date))) {
+    throw new Error('Invalid date format in frontmatter');
+  }
+}
+
 async function findMarkdownFiles(dir) {
   const files = [];
   const items = await fs.readdir(dir, { withFileTypes: true });
@@ -23,83 +75,39 @@ async function findMarkdownFiles(dir) {
 
 async function processFile(filePath, writeStream, relativePath, logger) {
   return new Promise((resolve, reject) => {
-    let frontmatterContent = '';
-    let inFrontmatter = false;
-    let frontmatterProcessed = false;
     let buffer = '';
+    let passthrough = false;
+
+    // Heading, then the frontmatter block and body exactly as they are in the note.
+    const emit = (parts) => {
+      writeStream.write(`\n# ${relativePath}\n\n`);
+      if (parts.frontmatter !== null) {
+        try {
+          validateFrontmatter(parts.frontmatter);
+        } catch (error) {
+          logger.warn(`Invalid frontmatter in ${filePath}: ${error.message}`);
+        }
+      }
+      if (parts.head) writeStream.write(parts.head);
+      if (parts.body) writeStream.write(parts.body);
+      passthrough = true;
+      buffer = '';
+    };
 
     const readStream = createReadStream(filePath, { encoding: 'utf8' });
 
     readStream.on('data', (chunk) => {
-      if (frontmatterProcessed) {
+      if (passthrough) {
         writeStream.write(chunk);
         return;
       }
-
       buffer += chunk;
-
-      // Check for frontmatter start
-      if (!inFrontmatter && buffer.startsWith('---\n')) {
-        inFrontmatter = true;
-        frontmatterContent = '';
-      }
-
-      if (inFrontmatter) {
-        const endIndex = buffer.indexOf('\n---\n', 4);
-        if (endIndex !== -1) {
-          frontmatterContent = buffer.slice(4, endIndex);
-          frontmatterProcessed = true;
-
-          try {
-            const fmData = yaml.load(frontmatterContent);
-
-            // Validate frontmatter structure
-            if (typeof fmData !== 'object' || fmData === null) {
-              throw new Error('Frontmatter must be a valid YAML object');
-            }
-
-            // Validate date field if present
-            if (fmData.date && isNaN(Date.parse(fmData.date))) {
-              throw new Error('Invalid date format in frontmatter');
-            }
-
-            // Write the heading and valid frontmatter
-            writeStream.write(`\n# ${relativePath}\n\n`);
-            writeStream.write('---\n');
-            writeStream.write(frontmatterContent);
-            writeStream.write('\n---\n');
-
-            // Write remaining content
-            const remaining = buffer.slice(endIndex + 4);
-            if (remaining) writeStream.write(remaining);
-          } catch (error) {
-            logger.warn(`Invalid frontmatter in ${filePath}: ${error.message}`);
-            // Write content without parsing frontmatter
-            writeStream.write(`\n# ${relativePath}\n\n`);
-            writeStream.write('---\n');
-            writeStream.write(frontmatterContent);
-            writeStream.write('\n---\n');
-            const remaining = buffer.slice(endIndex + 4);
-            if (remaining) writeStream.write(remaining);
-          }
-
-          buffer = '';
-        }
-      } else if (buffer.length > 3 && !buffer.startsWith('---\n')) {
-        // No frontmatter found, write directly
-        frontmatterProcessed = true;
-        writeStream.write(`\n# ${relativePath}\n\n`);
-        writeStream.write(buffer);
-        buffer = '';
-      }
+      const parts = splitFrontmatter(buffer, false);
+      if (parts) emit(parts);
     });
 
     readStream.on('end', () => {
-      if (!frontmatterProcessed && buffer) {
-        // Handle any remaining content
-        writeStream.write(`\n# ${relativePath}\n\n`);
-        writeStream.write(buffer);
-      }
+      if (!passthrough) emit(splitFrontmatter(buffer, true));
       writeStream.write('\n\n');
       resolve();
     });
@@ -115,11 +123,28 @@ export async function processVault(configPath, logger) {
   const allFiles = new Map(); // Track all files to avoid duplicates
   const processedFiles = new Set(); // Track successfully processed files
 
+  // Distinct output names per folder; refuse to silently merge two folders into one file.
+  const outputNames = new Map();
+  const claimedBy = new Map();
+  for (const folder of config.folders) {
+    const name = outputNameFor(folder, config.vault);
+    const key = name.toLowerCase(); // case-insensitive file systems (macOS, Windows)
+    const resolved = path.resolve(config.vault, folder);
+    const owner = claimedBy.get(key);
+    if (owner && owner.resolved !== resolved) {
+      throw new Error(
+        `Folders "${owner.folder}" and "${folder}" would both be written to "${name}.md"`
+      );
+    }
+    claimedBy.set(key, { folder, resolved });
+    outputNames.set(folder, name);
+  }
+
   // Create progress bar
   const progressBar = new cliProgress.SingleBar({
     format: 'Processing |{bar}| {percentage}% || {value}/{total} files',
-    barCompleteChar: '\u2588',
-    barIncompleteChar: '\u2591',
+    barCompleteChar: '█',
+    barIncompleteChar: '░',
   });
 
   try {
@@ -148,9 +173,7 @@ export async function processVault(configPath, logger) {
     // Second pass: process files
     for (const [file, folder] of allFiles) {
       const sourceDir = path.join(config.vault, folder);
-      // Use only the last part of the folder path for the output file
-      const folderName = path.basename(folder);
-      const outputPath = path.join(config.output, `${folderName}.md`);
+      const outputPath = path.join(config.output, `${outputNames.get(folder)}.md`);
 
       try {
         // Get or create write stream
@@ -169,10 +192,16 @@ export async function processVault(configPath, logger) {
       }
     }
 
-    // Close all write streams
-    for (const writeStream of writeStreams.values()) {
-      writeStream.end();
-    }
+    // Close all write streams and wait until every output file is flushed
+    await Promise.all(
+      [...writeStreams.values()].map(
+        (writeStream) =>
+          new Promise((resolve, reject) => {
+            writeStream.on('error', reject);
+            writeStream.end(resolve);
+          })
+      )
+    );
 
     // Log final statistics
     logger.info('Processing complete');

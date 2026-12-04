@@ -146,7 +146,7 @@ Content in deep folder`
     expect(nestedOutput).toContain('Content in deep folder');
   });
 
-  test('should use last part of folder path for output file name', async () => {
+  test('should name output file after the full folder path', async () => {
     // Create a folder with path segments
     const segmentedDir = path.join(fixturesDir, 'vault', 'PARA', '2 Areas');
     await fs.mkdir(segmentedDir, { recursive: true });
@@ -172,15 +172,15 @@ Content in areas`
     // Process the vault with segmented config
     await processVault(segmentedConfigPath, mockLogger);
 
-    // Verify output file is named after last segment
+    // Verify output file is named after every path segment
     const exists = await fs
-      .access(path.join(outputDir, '2 Areas.md'))
+      .access(path.join(outputDir, 'PARA - 2 Areas.md'))
       .then(() => true)
       .catch(() => false);
     expect(exists).toBe(true);
 
     // Verify content
-    const areaOutput = await fs.readFile(path.join(outputDir, '2 Areas.md'), 'utf8');
+    const areaOutput = await fs.readFile(path.join(outputDir, 'PARA - 2 Areas.md'), 'utf8');
     expect(areaOutput).toContain('# test.md');
     expect(areaOutput).toContain('Content in areas');
   });
