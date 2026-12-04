@@ -22,14 +22,14 @@ export async function initConfig(configPath) {
     try {
       await fs.mkdir(configDir, { recursive: true });
     } catch (error) {
-      throw new Error(`Failed to create directory: ${error.message}`);
+      throw new Error(`Failed to create directory: ${error.message}`, { cause: error });
     }
 
     // Write config file
     const config = JSON.stringify(DEFAULT_CONFIG, null, 2);
     await fs.writeFile(configPath, config, 'utf8');
   } catch (error) {
-    throw new Error(`Failed to initialize config: ${error.message}`);
+    throw new Error(`Failed to initialize config: ${error.message}`, { cause: error });
   }
 }
 
@@ -39,7 +39,7 @@ export async function loadConfig(configPath) {
     configContent = await fs.readFile(configPath, 'utf8');
   } catch (error) {
     if (error.code === 'ENOENT') {
-      throw new Error(`Config file not found: ${configPath}`);
+      throw new Error(`Config file not found: ${configPath}`, { cause: error });
     }
     throw error;
   }
@@ -64,7 +64,7 @@ export async function loadConfig(configPath) {
       }
     } catch (error) {
       if (error.code === 'ENOENT') {
-        throw new Error(`Vault directory not found: ${config.vault}`);
+        throw new Error(`Vault directory not found: ${config.vault}`, { cause: error });
       }
       throw error;
     }
@@ -77,6 +77,6 @@ export async function loadConfig(configPath) {
     if (error.message.startsWith('Vault directory not found:')) {
       throw error;
     }
-    throw new Error(`Invalid config file: ${error.message}`);
+    throw new Error(`Invalid config file: ${error.message}`, { cause: error });
   }
 }

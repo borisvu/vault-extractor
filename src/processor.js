@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import { createReadStream, createWriteStream } from 'fs';
 import path from 'path';
-import yaml from 'js-yaml';
+import { load as loadYaml } from 'js-yaml';
 import cliProgress from 'cli-progress';
 import { loadConfig } from './config.js';
 
@@ -47,7 +47,7 @@ export function splitFrontmatter(text, final) {
 }
 
 function validateFrontmatter(text) {
-  const data = yaml.load(text);
+  const data = loadYaml(text);
   if (data === undefined || data === null) return; // empty block
   if (typeof data !== 'object') {
     throw new Error('Frontmatter must be a valid YAML object');
