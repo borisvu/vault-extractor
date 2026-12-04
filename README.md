@@ -3,14 +3,10 @@
 A simple Node.js CLI tool for combining and processing Obsidian markdown files from specified vault folders.
 Intended for creating consolidated exports for using within NotebookLM that cannot handle a large number of small files.
 
-My first attempt at "vibe-coding".
-Created specifications with GhatGPT.
-Implemented using Cursor.
-
 ## Features
 
 - 📁 Process multiple vault folders into single files
-- ✨ Preserve YAML frontmatter with validation
+- ✨ Preserve YAML frontmatter with validation (LF and CRLF line endings)
 - 🌳 Maintain folder structure in headings
 - 🚀 Stream-based processing for memory efficiency
 - 📊 Real-time progress visualization
@@ -24,11 +20,12 @@ Implemented using Cursor.
 git clone https://github.com/yourusername/vault-extractor.git
 cd vault-extractor
 
-# Install dependencies
-npm install
+# Install dependencies (Node.js >= 20.19, pnpm via corepack)
+corepack enable
+pnpm install
 
 # Link globally (optional)
-npm link
+pnpm link --global
 ```
 
 ## Quick Start
@@ -86,8 +83,8 @@ The configuration file (`config.json`) supports the following options:
   "folders": [
     // Folders to process
     "Projects", // Will create Projects.md
-    "Research/Papers", // Will create Research/Papers.md
-    "Daily Notes/2024" // Will create Daily Notes/2024.md
+    "Research/Papers", // Will create "Research - Papers.md"
+    "Daily Notes/2024" // Will create "Daily Notes - 2024.md"
   ],
   "output": "/path/to/output" // Output directory for combined files
 }
@@ -132,48 +129,36 @@ Will generate:
 ```
 output/
 ├── Projects.md
-└── Research/
-    └── Papers.md
+└── Research - Papers.md
 ```
+
+Each output file is named after the **full folder path**, with path segments joined by ` - `, so
+`A/Notes` and `B/Notes` become `A - Notes.md` and `B - Notes.md` instead of overwriting each other.
+If two configured folders would still map to the same file name, the run stops with an error.
 
 Where `Projects.md` might look like:
 
 ```markdown
-# Project A/Overview
+# Project A/Overview.md
 
 ---
-
 title: Project A Overview
 date: 2024-03-20
 tags: [project, overview]
-
 ---
-
 Project A overview content...
 
-# Project A/Tasks
+# Project A/Tasks.md
 
 ---
-
 title: Project A Tasks
 date: 2024-03-20
-tags: [project, tasks]
-
 ---
-
 Project A tasks content...
 
-# Project B/Notes
+# Project B/Notes.md
 
----
-
-title: Project B Notes
-date: 2024-03-20
-tags: [project, notes]
-
----
-
-Project B notes content...
+Project B notes content (no frontmatter)...
 ```
 
 ### Logging
@@ -213,31 +198,25 @@ Errors are:
 
 ```bash
 # Run all tests
-npm test
+pnpm test
 
 # Run tests with coverage
-npm test -- --coverage
+pnpm test --coverage
 ```
 
 ### Linting
 
 ```bash
 # Run linter
-npm run lint
+pnpm lint
 
 # Fix linting issues
-npm run lint:fix
+pnpm lint:fix
 ```
 
 ## Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
 
 ## License
 
